@@ -38,6 +38,29 @@ ENTITY_ID_SUFFIX_MAP: dict[str, str] = {
     "clear_data": "clear_accumulated_data",
 }
 
+# Match suggested_display_precision from custom_components/junteks_kg_f/sensor.py
+DISPLAY_PRECISION_MAP: dict[str, int] = {
+    "voltage": 2,
+    "current": 2,
+    "power": 2,
+    "soc": 1,
+    "remaining_capacity": 3,
+    "preset_capacity": 1,
+    "cumulative_capacity": 3,
+    "energy": 5,
+    "temperature": 1,
+    "internal_resistance": 2,
+    "ovp": 2,
+    "lvp": 2,
+    "ocp": 2,
+    "ncp": 2,
+    "opp": 2,
+    "full_voltage": 2,
+    "low_voltage": 2,
+    "full_current": 1,
+    "detect_time": 1,
+}
+
 
 # (key, name, unit, device_class, state_class, icon, entity_category, value_template_override)
 SENSOR_DEFINITIONS: list[tuple[str, str, str | None, str | None, str | None, str | None, str | None, str | None]] = [
@@ -293,6 +316,8 @@ class JunteksMqttBridge:
                 payload["icon"] = icon
             if ent_cat is not None:
                 payload["entity_category"] = ent_cat
+            if key in DISPLAY_PRECISION_MAP:
+                payload["suggested_display_precision"] = DISPLAY_PRECISION_MAP[key]
 
             self._client.publish(cfg_topic, json.dumps(payload), qos=1, retain=True)
 
