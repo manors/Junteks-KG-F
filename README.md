@@ -2,6 +2,8 @@
 
 Home Assistant custom integration for **Junteks KG-F series** (KG110F / KG140F / KG160F, etc.) Bluetooth battery coulomb meters, designed to work seamlessly with **ESP32 Bluetooth Proxy** (ESPHome) or local Bluetooth adapters.
 
+> **Linux / Armbian Host?** If you are running on a separate Linux SBC (e.g. Cubieboard 1 / Raspberry Pi) with a USB Bluetooth adapter, see [`mqtt_bridge/`](mqtt_bridge/README.md) for the standalone **BLE-to-MQTT Discovery bridge**.
+
 ## Features
 
 - **Auto Discovery**: Automatically discovers nearby `BTG*` / `FFF0` Junteks BLE devices via Home Assistant Bluetooth / ESP32 Bluetooth Proxy.

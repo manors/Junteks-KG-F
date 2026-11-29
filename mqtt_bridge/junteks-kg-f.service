@@ -1,0 +1,17 @@
+[Unit]
+Description=Junteks KG-F Coulomb Meter MQTT Bridge
+After=network-online.target bluetooth.target
+Wants=network-online.target bluetooth.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/Junteks-KG-F/mqtt_bridge
+ExecStart=/usr/bin/python3 -m junteks_kg_f_mqtt -c /opt/Junteks-KG-F/mqtt_bridge/config.yaml
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

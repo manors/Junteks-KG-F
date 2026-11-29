@@ -1,0 +1,32 @@
+# Junteks KG-F MQTT Bridge Configuration
+
+bluetooth:
+  # 蓝牙 MAC 地址；填写 "auto" 可自动扫描第一个名称以 BTG 开头的设备
+  address: "auto"
+  # 刷新间隔（秒）。按需短连接模式下最小为 15 秒；默认 60 秒
+  scan_interval: 60
+  # 是否保持蓝牙长连接（false=刷新完立即断开，手机 App 随时可连；true=持续占用，支持 1-14s 刷新）
+  keep_connected: false
+  # 单次蓝牙连接超时（秒）
+  connect_timeout: 12.0
+  # 可选：指定蓝牙适配器（如 "hci0"），留空则使用系统默认
+  # adapter: "hci0"
+
+mqtt:
+  host: "192.168.1.100"
+  port: 1883
+  username: ""
+  password: ""
+  discovery_prefix: "homeassistant"
+  topic_prefix: "junteks_kg_f"
+  # 可选：MQTT 客户端 ID
+  # client_id: "junteks_kg_f_bridge"
+
+device:
+  name: "Junteks KG-F"
+  # 可选：自定义设备唯一 ID，留空则自动使用蓝牙 MAC 地址
+  # id: ""
+
+logging:
+  # 日志级别: DEBUG, INFO, WARNING, ERROR
+  level: "INFO"
