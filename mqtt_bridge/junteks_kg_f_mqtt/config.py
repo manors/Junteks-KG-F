@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
 from typing import Any
 
@@ -67,8 +68,6 @@ def load_config(path: str | Path) -> BridgeConfig:
 
     bt_cfg = BluetoothConfig(
         address=str(bt_raw.get("address", "auto")).strip(),
-        scan_interval=int(bt_raw.get("scan_interval", DEFAULT_SCAN_INTERVAL)),
-        keep_connected=bool(bt_raw.get("keep_connected", DEFAULT_KEEP_CONNECTED)),
         connect_timeout=float(bt_raw.get("connect_timeout", 12.0)),
         adapter=bt_raw.get("adapter") or None,
     )
@@ -88,9 +87,43 @@ def load_config(path: str | Path) -> BridgeConfig:
         id=str(dev_raw.get("id", "") or "").strip(),
     )
 
-    return BridgeConfig(
+    cfg = BridgeConfig(
         bluetooth=bt_cfg,
         mqtt=mqtt_cfg,
         device=dev_cfg,
         log_level=str(log_raw.get("level", "INFO")).upper(),
+    )
+
+    runtime_file = _runtime_options_path(path)
+    if runtime_file.exists():
+        try:
+            rt = json.loads(runtime_file.read_text(encoding="utf-8"))
+            if "scan_interval" in rt:
+                cfg.bluetooth.scan_interval = int(rt["scan_interval"])
+            if "keep_connected" in rt:
+                cfg.bluetooth.keep_connected = bool(rt["keep_connected"])
+        except Exception:
+            pass
+
+    return cfg
+
+
+def _runtime_options_path(config_path: str | Path) -> Path:
+    return Path(config_path).resolve().parent / ".runtime_options.json"
+
+
+def save_runtime_options(
+    config_path: str | Path, scan_interval: int, keep_connected: bool
+) -> None:
+    """Persist runtime-adjusted options next to config.yaml without altering it."""
+    runtime_file = _runtime_options_path(config_path)
+    runtime_file.write_text(
+        json.dumps(
+            {
+                "scan_interval": scan_interval,
+                "keep_connected": keep_connected,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
     )

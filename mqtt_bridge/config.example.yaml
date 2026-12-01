@@ -3,10 +3,6 @@
 bluetooth:
   # 蓝牙 MAC 地址；填写 "auto" 可自动扫描第一个名称以 BTG 开头的设备
   address: "auto"
-  # 刷新间隔（秒）。按需短连接模式下最小为 15 秒；默认 60 秒
-  scan_interval: 60
-  # 是否保持蓝牙长连接（false=刷新完立即断开，手机 App 随时可连；true=持续占用，支持 1-14s 刷新）
-  keep_connected: false
   # 单次蓝牙连接超时（秒）
   connect_timeout: 12.0
   # 可选：指定蓝牙适配器（如 "hci0"），留空则使用系统默认

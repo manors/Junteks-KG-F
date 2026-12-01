@@ -9,7 +9,8 @@ import signal
 import sys
 
 from .ble_client import JunteksBleBridgeClient
-from .config import BridgeConfig, load_config
+from .config import BridgeConfig, load_config, save_runtime_options
+from .const import MIN_SHORT_CONN_INTERVAL
 from .mqtt_client import JunteksMqttBridge
 from .protocol import JunteksData, build_binary_command
 
@@ -23,9 +24,10 @@ COMMANDS = {
 }
 
 
-async def run_bridge(cfg: BridgeConfig) -> None:
+async def run_bridge(cfg: BridgeConfig, config_path: str) -> None:
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
+    wakeup_event = asyncio.Event()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -60,6 +62,48 @@ async def run_bridge(cfg: BridgeConfig) -> None:
     device_id = cfg.device.id or ble_client.resolved_address.replace(":", "").lower()
 
     async def handle_command(action: str) -> None:
+        if action.startswith("set_interval:"):
+            raw_val = int(action.split(":", 1)[1])
+            new_interval = max(1, min(3600, raw_val))
+            new_keep = cfg.bluetooth.keep_connected
+            if new_interval < MIN_SHORT_CONN_INTERVAL and not new_keep:
+                new_keep = True
+                _LOGGER.info(
+                    "scan_interval=%ss < %ss: automatically enabling keep_connected",
+                    new_interval,
+                    MIN_SHORT_CONN_INTERVAL,
+                )
+            _LOGGER.info(
+                "Updating scan_interval from HA: %ss (keep_connected=%s)",
+                new_interval,
+                new_keep,
+            )
+            await ble_client.apply_options(new_interval, new_keep)
+            save_runtime_options(config_path, new_interval, new_keep)
+            if mqtt_bridge:
+                mqtt_bridge.publish_state(ble_client.parser.data)
+            wakeup_event.set()
+            return
+
+        if action.startswith("set_keep_connected:"):
+            new_keep = action.endswith(":1")
+            new_interval = (
+                cfg.bluetooth.scan_interval
+                if new_keep
+                else max(MIN_SHORT_CONN_INTERVAL, cfg.bluetooth.scan_interval)
+            )
+            _LOGGER.info(
+                "Updating keep_connected from HA: keep_connected=%s, scan_interval=%ss",
+                new_keep,
+                new_interval,
+            )
+            await ble_client.apply_options(new_interval, new_keep)
+            save_runtime_options(config_path, new_interval, new_keep)
+            if mqtt_bridge:
+                mqtt_bridge.publish_state(ble_client.parser.data)
+            wakeup_event.set()
+            return
+
         cmds = COMMANDS.get(action)
         if not cmds:
             return
@@ -78,11 +122,10 @@ async def run_bridge(cfg: BridgeConfig) -> None:
     mqtt_bridge.start()
 
     consecutive_failures = 0
-    interval = cfg.bluetooth.effective_interval
     _LOGGER.info(
         "Bridge started (address=%s, interval=%ss, keep_connected=%s)",
         ble_client.resolved_address,
-        interval,
+        cfg.bluetooth.effective_interval,
         cfg.bluetooth.keep_connected,
     )
 
@@ -101,10 +144,17 @@ async def run_bridge(cfg: BridgeConfig) -> None:
                 if consecutive_failures >= 3:
                     mqtt_bridge.publish_availability(False)
 
-            try:
-                await asyncio.wait_for(stop_event.wait(), timeout=interval)
-            except asyncio.TimeoutError:
-                pass
+            wakeup_event.clear()
+            interval = cfg.bluetooth.effective_interval
+            stop_task = asyncio.create_task(stop_event.wait())
+            wake_task = asyncio.create_task(wakeup_event.wait())
+            done, pending = await asyncio.wait(
+                {stop_task, wake_task},
+                timeout=interval,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for t in pending:
+                t.cancel()
     finally:
         _LOGGER.info("Shutting down Junteks KG-F MQTT bridge...")
         await ble_client.close()
@@ -128,7 +178,7 @@ def main() -> int:
     )
 
     try:
-        asyncio.run(run_bridge(cfg))
+        asyncio.run(run_bridge(cfg, args.config))
     except KeyboardInterrupt:
         pass
     return 0

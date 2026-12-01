@@ -174,6 +174,8 @@ class JunteksMqttBridge:
         self.availability_topic = f"{base}/availability"
         self.state_topic = f"{base}/state"
         self.switch_cmd_topic = f"{base}/switch/output/set"
+        self.switch_keep_conn_topic = f"{base}/switch/keep_connected/set"
+        self.number_interval_topic = f"{base}/number/scan_interval/set"
         self.btn_zero_topic = f"{base}/button/zero_current/press"
         self.btn_clear_topic = f"{base}/button/clear_data/press"
         self.ha_status_topic = f"{cfg.mqtt.discovery_prefix}/status"
@@ -229,6 +231,8 @@ class JunteksMqttBridge:
     ) -> None:
         _LOGGER.info("Connected to MQTT broker (reason=%s)", reason_code)
         client.subscribe(self.switch_cmd_topic, qos=1)
+        client.subscribe(self.switch_keep_conn_topic, qos=1)
+        client.subscribe(self.number_interval_topic, qos=1)
         client.subscribe(self.btn_zero_topic, qos=1)
         client.subscribe(self.btn_clear_topic, qos=1)
         client.subscribe(self.ha_status_topic, qos=0)
@@ -257,6 +261,17 @@ class JunteksMqttBridge:
                 action = "output_on"
             elif payload.upper() == "OFF":
                 action = "output_off"
+        elif topic == self.switch_keep_conn_topic:
+            if payload.upper() == "ON":
+                action = "set_keep_connected:1"
+            elif payload.upper() == "OFF":
+                action = "set_keep_connected:0"
+        elif topic == self.number_interval_topic:
+            try:
+                val = int(round(float(payload)))
+                action = f"set_interval:{val}"
+            except ValueError:
+                _LOGGER.warning("Invalid scan_interval payload: %r", payload)
         elif topic == self.btn_zero_topic and payload.upper() == "PRESS":
             action = "zero_current"
         elif topic == self.btn_clear_topic and payload.upper() == "PRESS":
@@ -343,6 +358,53 @@ class JunteksMqttBridge:
             retain=True,
         )
 
+        # Keep-connected config switch
+        keep_conn_cfg = {
+            "name": "保持蓝牙长连接",
+            "default_entity_id": f"switch.{entity_prefix}_keep_connected",
+            "unique_id": f"{self._device_id}_keep_connected",
+            "state_topic": self.state_topic,
+            "command_topic": self.switch_keep_conn_topic,
+            "availability_topic": self.availability_topic,
+            "value_template": "{{ 'ON' if value_json.keep_connected else 'OFF' }}",
+            "payload_on": "ON",
+            "payload_off": "OFF",
+            "entity_category": "config",
+            "icon": "mdi:bluetooth-connect",
+            "device": device,
+        }
+        self._client.publish(
+            f"{prefix}/switch/{self._device_id}/keep_connected/config",
+            json.dumps(keep_conn_cfg),
+            qos=1,
+            retain=True,
+        )
+
+        # Scan interval config number
+        interval_cfg = {
+            "name": "刷新周期",
+            "default_entity_id": f"number.{entity_prefix}_scan_interval",
+            "unique_id": f"{self._device_id}_scan_interval",
+            "state_topic": self.state_topic,
+            "command_topic": self.number_interval_topic,
+            "availability_topic": self.availability_topic,
+            "value_template": "{{ value_json.scan_interval }}",
+            "min": 1,
+            "max": 3600,
+            "step": 1,
+            "mode": "box",
+            "unit_of_measurement": "s",
+            "entity_category": "config",
+            "icon": "mdi:timer-cog-outline",
+            "device": device,
+        }
+        self._client.publish(
+            f"{prefix}/number/{self._device_id}/scan_interval/config",
+            json.dumps(interval_cfg),
+            qos=1,
+            retain=True,
+        )
+
         # Buttons
         for key, name, cmd_topic, icon in (
             ("zero_current", "电流归零", self.btn_zero_topic, "mdi:numeric-0-circle-outline"),
@@ -393,6 +455,8 @@ class JunteksMqttBridge:
                 self._publish_discovery()
 
             payload = data_to_payload(data)
+            payload["scan_interval"] = self._cfg.bluetooth.effective_interval
+            payload["keep_connected"] = self._cfg.bluetooth.keep_connected
             self._client.publish(
                 self.state_topic, json.dumps(payload), qos=0, retain=False
             )

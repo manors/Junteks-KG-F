@@ -6,3 +6,5 @@ __pycache__/
 .idea/
 *.log
 ref/
+mqtt_bridge/config.yaml
+mqtt_bridge/.runtime_options.json

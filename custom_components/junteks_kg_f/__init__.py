@@ -300,6 +300,23 @@ class JunteksCoordinator(DataUpdateCoordinator[JunteksData]):
 
         return self.parser.data
 
+    async def _write_and_refresh(self, client: BleakClient, cmd: bytes) -> None:
+        """Write a control command and wait for a fresh telemetry response."""
+        await client.write_gatt_char(CHAR_WRITE_UUID, cmd, response=False)
+        await asyncio.sleep(0.3)
+        self._rx_event.clear()
+        refresh_cmd = (
+            ASCII_CMD_READ_MEASUREMENT
+            if self.parser.data.protocol_mode == "ascii"
+            else HANDSHAKE_CMD_BINARY
+        )
+        await client.write_gatt_char(CHAR_WRITE_UUID, refresh_cmd, response=False)
+        try:
+            await asyncio.wait_for(self._rx_event.wait(), timeout=2.0)
+            await asyncio.sleep(0.25)
+        except asyncio.TimeoutError:
+            _LOGGER.debug("Timed out waiting for post-command state refresh")
+
     async def async_send_command(self, binary_cmd: bytes, ascii_cmd: bytes) -> None:
         """Send a control command to the device and release connection if short-conn mode."""
         cmd = (
@@ -314,19 +331,14 @@ class JunteksCoordinator(DataUpdateCoordinator[JunteksData]):
                 if not (self._client and self._client.is_connected):
                     self._client = await self._connect_and_handshake()
                 self._last_push_time = 0.0
-                await self._client.write_gatt_char(
-                    CHAR_WRITE_UUID, cmd, response=False
-                )
-                await asyncio.sleep(0.4)
+                await self._write_and_refresh(self._client, cmd)
                 self.async_set_updated_data(self.parser.data)
                 return
 
             client: BleakClient | None = None
             try:
                 client = await self._connect_and_handshake()
-                self._rx_event.clear()
-                await client.write_gatt_char(CHAR_WRITE_UUID, cmd, response=False)
-                await asyncio.sleep(0.5)
+                await self._write_and_refresh(client, cmd)
                 self.async_set_updated_data(self.parser.data)
             finally:
                 await self._safe_disconnect(client)
