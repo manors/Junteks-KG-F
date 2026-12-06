@@ -59,6 +59,7 @@ DISPLAY_PRECISION_MAP: dict[str, int] = {
     "low_voltage": 2,
     "full_current": 1,
     "detect_time": 1,
+    "discharge_capacity_ratio": 2,
 }
 
 
@@ -113,6 +114,13 @@ SENSOR_DEFINITIONS: list[tuple[str, str, str | None, str | None, str | None, str
     ("low_voltage", "亏电电压", "V", "voltage", None, None, "diagnostic", None),
     ("full_current", "满电电流比例", "%", None, None, "mdi:current-dc", "diagnostic", None),
     ("detect_time", "满电/亏电检测时间", "min", "duration", None, None, "diagnostic", None),
+    ("voltage_cal", "电压校准微调", None, None, None, "mdi:tune-variant", "diagnostic", None),
+    ("current_cal", "电流校准微调", None, None, None, "mdi:tune-variant", "diagnostic", None),
+    ("temperature_cal", "温度校准微调", "°C", None, None, "mdi:thermometer-lines", "diagnostic", None),
+    ("current_ratio", "电流倍数", None, None, None, "mdi:multiplication", "diagnostic", None),
+    ("discharge_capacity_ratio", "放电容量倍数", None, None, None, "mdi:multiplication", "diagnostic", None),
+    ("rtu_mode", "RTU 通讯模式", None, None, None, "mdi:serial-port", "diagnostic", None),
+    ("baud_rate", "串口波特率", "bps", None, None, "mdi:speedometer", "diagnostic", None),
 ]
 
 
@@ -149,6 +157,13 @@ def data_to_payload(data: JunteksData) -> dict[str, Any]:
         "low_voltage": data.low_voltage_v,
         "full_current": data.full_current_pct,
         "detect_time": data.detect_time_min,
+        "voltage_cal": data.voltage_cal,
+        "current_cal": data.current_cal,
+        "temperature_cal": data.temperature_cal,
+        "current_ratio": data.current_ratio,
+        "discharge_capacity_ratio": data.discharge_capacity_ratio,
+        "rtu_mode": data.rtu_mode,
+        "baud_rate": data.baud_rate,
     }
 
 

@@ -8,3 +8,4 @@ __pycache__/
 ref/
 mqtt_bridge/config.yaml
 mqtt_bridge/.runtime_options.json
+scripts/push_mqtt_bridge.sh

@@ -143,9 +143,13 @@ async def run_bridge(cfg: BridgeConfig, config_path: str) -> None:
                 )
                 if consecutive_failures >= 3:
                     mqtt_bridge.publish_availability(False)
+                if consecutive_failures >= 5:
+                    await ble_client.try_reset_usb_adapter()
 
             wakeup_event.clear()
             interval = cfg.bluetooth.effective_interval
+            if consecutive_failures > 0:
+                interval = max(interval, min(60, 10 * consecutive_failures))
             stop_task = asyncio.create_task(stop_event.wait())
             wake_task = asyncio.create_task(wakeup_event.wait())
             done, pending = await asyncio.wait(

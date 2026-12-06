@@ -87,6 +87,13 @@ class JunteksData:
     low_voltage_v: float | None = None
     full_current_pct: float | None = None
     detect_time_min: float | None = None
+    voltage_cal: int | None = None
+    current_cal: int | None = None
+    temperature_cal: int | None = None
+    current_ratio: int | None = None
+    discharge_capacity_ratio: float | None = None
+    rtu_mode: str | None = None
+    baud_rate: int | None = None
 
     last_raw_hex: str | None = None
     extra_tags: dict[int, int] = field(default_factory=dict)
@@ -230,6 +237,14 @@ class JunteksProtocolParser:
         elif tag == 177:  # 0xB1: Over-temperature protection
             otp = val - 100
             d.otp_c = None if otp < -20 else otp
+        elif tag == 178:  # 0xB2: Voltage calibration offset (100 = 0)
+            d.voltage_cal = val - 100
+        elif tag == 179:  # 0xB3: Current calibration offset (100 = 0)
+            d.current_cal = val - 100
+        elif tag == 180:  # 0xB4: Temperature calibration offset (100 = 0)
+            d.temperature_cal = val - 100
+        elif tag == 182:  # 0xB6: Current ratio
+            d.current_ratio = 1 if val == 0 else val
         elif tag == 183:  # 0xB7: Relay mode (0=NO, 1=NC)
             d.relay_mode = "normally_closed" if val == 1 else "normally_open"
         elif tag == 192:  # 0xC0: Voltage
@@ -286,6 +301,10 @@ class JunteksProtocolParser:
         elif tag == 227:  # 0xE3: Low-temperature protection
             ltp = val - 100
             d.ltp_c = None if ltp < -20 else ltp
+        elif tag == 228:  # 0xE4: Discharge capacity ratio (X0.00)
+            d.discharge_capacity_ratio = val / 100.0
+        elif tag == 229:  # 0xE5: Modbus-RTU switch
+            d.rtu_mode = "OFF" if val == 0 else "ON"
         elif tag == 230:  # 0xE6: Full voltage (V)
             d.full_voltage_v = val / 100.0
         elif tag == 231:  # 0xE7: Low voltage (V)
@@ -294,6 +313,8 @@ class JunteksProtocolParser:
             d.full_current_pct = val / 10.0
         elif tag == 233:  # 0xE9: Detect time (min)
             d.detect_time_min = val / 10.0
+        elif tag == 240:  # 0xF0: Serial baud rate (x100 bps)
+            d.baud_rate = val * 100
         else:
             d.extra_tags[tag] = val
 
@@ -381,8 +402,14 @@ class JunteksProtocolParser:
             d.protect_revert_time_s = vals[6]
             d.delay_time_s = vals[7]
             d.preset_capacity_ah = vals[8] / 10.0
+            if len(vals) >= 12:
+                d.voltage_cal = vals[9] - 100
+                d.current_cal = vals[10] - 100
+                d.temperature_cal = vals[11] - 100
             if len(vals) >= 14:
                 d.relay_mode = "normally_closed" if vals[13] == 1 else "normally_open"
+            if len(vals) >= 15:
+                d.current_ratio = 1 if vals[14] == 0 else vals[14]
             d.update_derived()
             return "ascii_r51"
 

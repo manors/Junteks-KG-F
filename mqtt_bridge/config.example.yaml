@@ -7,6 +7,8 @@ bluetooth:
   connect_timeout: 12.0
   # 可选：指定蓝牙适配器（如 "hci0"），留空则使用系统默认
   # adapter: "hci0"
+  # 连续失败多次时自动重置 USB 蓝牙适配器（需 root 权限，1 分钟冷却）
+  auto_reset_usb: true
 
 mqtt:
   host: "192.168.1.100"

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 import logging
+import os
+import shutil
 import time
 
 from bleak import BleakClient, BleakError, BleakScanner
@@ -38,6 +40,7 @@ class JunteksBleBridgeClient:
             None if cfg.address.lower() in ("", "auto") else cfg.address.upper()
         )
         self._client: BleakClient | None = None
+        self._last_usb_reset_time: float = 0.0
         self._lock = asyncio.Lock()
         self._rx_event = asyncio.Event()
         self._last_push_time = 0.0
@@ -245,6 +248,49 @@ class JunteksBleBridgeClient:
             async with self._lock:
                 await self._safe_disconnect(self._client)
                 self._client = None
+
+    async def _run_cmd(self, *args: str) -> None:
+        """Run a system command asynchronously, ignoring missing binaries or non-zero exit."""
+        if not args or shutil.which(args[0]) is None:
+            return
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=15.0)
+        if proc.returncode != 0 and stderr:
+            _LOGGER.debug(
+                "Command %s exited %d: %s",
+                " ".join(args),
+                proc.returncode,
+                stderr.decode("utf-8", errors="replace").strip(),
+            )
+
+    async def try_reset_usb_adapter(self, cooldown_s: float = 60.0) -> bool:
+        """Restart bluetoothd service to recover deadlocked BlueZ state."""
+        if not self._cfg.auto_reset_usb:
+            return False
+
+        now = time.monotonic()
+        if self._last_usb_reset_time > 0 and (now - self._last_usb_reset_time) < cooldown_s:
+            _LOGGER.debug("Skipping Bluetooth service restart (cooldown active)")
+            return False
+
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            _LOGGER.warning("Not running as root; cannot restart bluetooth service")
+            return False
+
+        self._last_usb_reset_time = now
+        _LOGGER.warning("Restarting bluetooth service to recover BlueZ state...")
+        try:
+            await self._run_cmd("systemctl", "restart", "bluetooth")
+            await asyncio.sleep(2.0)
+            _LOGGER.info("Bluetooth service restart complete")
+            return True
+        except Exception as err:
+            _LOGGER.error("Failed to restart bluetooth service: %s", err)
+            return False
 
     async def close(self) -> None:
         await self._safe_disconnect(self._client)

@@ -57,3 +57,8 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now junteks-kg-f
 sudo journalctl -u junteks-kg-f -f
 ```
+
+### 6. 稳定性建议（防止 USB 蓝牙适配器死锁）
+
+1. 编辑 `/lib/systemd/system/bluetooth.service`，在 `ExecStart=` 行末尾添加 ` --noplugin=deviceinfo,battery,gap` 减少无用的自动读取。
+2. 执行 `systemctl daemon-reload && systemctl restart bluetooth` 重启蓝牙服务。

@@ -23,6 +23,7 @@ class BluetoothConfig:
     keep_connected: bool = DEFAULT_KEEP_CONNECTED
     connect_timeout: float = 12.0
     adapter: str | None = None
+    auto_reset_usb: bool = True
 
     @property
     def effective_interval(self) -> int:
@@ -70,6 +71,7 @@ def load_config(path: str | Path) -> BridgeConfig:
         address=str(bt_raw.get("address", "auto")).strip(),
         connect_timeout=float(bt_raw.get("connect_timeout", 12.0)),
         adapter=bt_raw.get("adapter") or None,
+        auto_reset_usb=bool(bt_raw.get("auto_reset_usb", True)),
     )
 
     mqtt_cfg = MqttConfig(
