@@ -7,11 +7,12 @@ from collections.abc import Callable, Coroutine
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import paho.mqtt.client as mqtt
 
-from .config import BridgeConfig
+from .config import DISCOVERY_SCHEMA_VERSION, BridgeConfig
 from .protocol import JunteksData
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,26 +46,17 @@ DISPLAY_PRECISION_MAP: dict[str, int] = {
     "power": 2,
     "soc": 1,
     "remaining_capacity": 3,
-    "preset_capacity": 1,
     "cumulative_capacity": 3,
     "energy": 5,
     "temperature": 1,
     "internal_resistance": 2,
-    "ovp": 2,
-    "lvp": 2,
-    "ocp": 2,
-    "ncp": 2,
-    "opp": 2,
-    "full_voltage": 2,
-    "low_voltage": 2,
-    "full_current": 1,
-    "detect_time": 1,
-    "discharge_capacity_ratio": 2,
 }
 
-
+# Read-only sensors
 # (key, name, unit, device_class, state_class, icon, entity_category, value_template_override)
-SENSOR_DEFINITIONS: list[tuple[str, str, str | None, str | None, str | None, str | None, str | None, str | None]] = [
+SENSOR_DEFINITIONS: list[
+    tuple[str, str, str | None, str | None, str | None, str | None, str | None, str | None]
+] = [
     ("voltage", "电压", "V", "voltage", "measurement", None, None, None),
     ("current", "电流", "A", "current", "measurement", None, None, None),
     ("power", "功率", "W", "power", "measurement", None, None, None),
@@ -87,41 +79,55 @@ SENSOR_DEFINITIONS: list[tuple[str, str, str | None, str | None, str | None, str
         None,
         "{{ {'charging': '充电', 'discharging': '放电', 'idle': '静置'}.get(value_json.current_direction, value_json.current_direction) }}",
     ),
-    # Diagnostic sensors
-    ("preset_capacity", "预设容量", "Ah", None, None, "mdi:battery-high", "diagnostic", None),
     ("protocol_mode", "通讯协议模式", None, None, None, "mdi:protocol", "diagnostic", None),
-    ("device_address", "设备通讯地址", None, None, None, "mdi:identifier", "diagnostic", None),
-    ("ovp", "过压保护 (OVP)", "V", "voltage", None, None, "diagnostic", None),
-    ("lvp", "欠压保护 (LVP)", "V", "voltage", None, None, "diagnostic", None),
-    ("ocp", "放电过流保护 (OCP)", "A", "current", None, None, "diagnostic", None),
-    ("ncp", "充电过流保护 (NCP)", "A", "current", None, None, "diagnostic", None),
-    ("opp", "过功率保护 (OPP)", "W", "power", None, None, "diagnostic", None),
-    ("otp", "过温保护 (OTP)", "°C", "temperature", None, None, "diagnostic", None),
-    ("ltp", "低温保护 (LTP)", "°C", "temperature", None, None, "diagnostic", None),
-    ("protect_revert_time", "保护恢复时间", "s", "duration", None, None, "diagnostic", None),
-    ("delay_time", "保护延迟时间", "s", "duration", None, None, "diagnostic", None),
-    (
-        "relay_mode",
-        "继电器类型",
-        None,
-        None,
-        None,
-        "mdi:electric-switch-closed",
-        "diagnostic",
-        "{{ {'normally_open': '常开', 'normally_closed': '常闭'}.get(value_json.relay_mode, value_json.relay_mode) }}",
-    ),
-    ("full_voltage", "满电电压", "V", "voltage", None, None, "diagnostic", None),
-    ("low_voltage", "亏电电压", "V", "voltage", None, None, "diagnostic", None),
-    ("full_current", "满电电流比例", "%", None, None, "mdi:current-dc", "diagnostic", None),
-    ("detect_time", "满电/亏电检测时间", "min", "duration", None, None, "diagnostic", None),
-    ("voltage_cal", "电压校准微调", None, None, None, "mdi:tune-variant", "diagnostic", None),
-    ("current_cal", "电流校准微调", None, None, None, "mdi:tune-variant", "diagnostic", None),
-    ("temperature_cal", "温度校准微调", "°C", None, None, "mdi:thermometer-lines", "diagnostic", None),
-    ("current_ratio", "电流倍数", None, None, None, "mdi:multiplication", "diagnostic", None),
-    ("discharge_capacity_ratio", "放电容量倍数", None, None, None, "mdi:multiplication", "diagnostic", None),
-    ("rtu_mode", "RTU 通讯模式", None, None, None, "mdi:serial-port", "diagnostic", None),
     ("baud_rate", "串口波特率", "bps", None, None, "mdi:speedometer", "diagnostic", None),
 ]
+
+# Writable number entities (replaces old read-only setting sensors)
+# (key, name, unit, min_val, max_val, step, icon, tag, scale, offset)
+NUMBER_DEFINITIONS: list[
+    tuple[str, str, str | None, float, float, float, str | None, int, int, int]
+] = [
+    ("preset_capacity", "预设容量", "Ah", 0.1, 9999.9, 0.1, "mdi:battery-high", 176, 10, 0),
+    ("ovp", "过压保护 (OVP)", "V", 0.0, 120.0, 0.01, "mdi:flash-alert", 197, 100, 0),
+    ("lvp", "欠压保护 (LVP)", "V", 0.0, 120.0, 0.01, "mdi:battery-alert", 198, 100, 0),
+    ("ocp", "放电过流保护 (OCP)", "A", 0.0, 600.0, 0.1, "mdi:current-dc", 199, 100, 0),
+    ("ncp", "充电过流保护 (NCP)", "A", 0.0, 600.0, 0.1, "mdi:current-dc", 200, 100, 0),
+    ("opp", "过功率保护 (OPP)", "W", 0.0, 99999.99, 1.0, "mdi:flash", 201, 100, 0),
+    ("otp", "过温保护 (OTP)", "°C", 0.0, 120.0, 1.0, "mdi:thermometer-alert", 177, 1, 100),
+    ("ltp", "低温保护 (LTP)", "°C", -21.0, 20.0, 1.0, "mdi:snowflake-alert", 227, 1, 100),
+    ("protect_revert_time", "保护恢复时间", "s", 0.0, 99.0, 1.0, "mdi:timer-refresh", 195, 1, 0),
+    ("delay_time", "保护延迟时间", "s", 0.0, 99.0, 1.0, "mdi:timer-sand", 194, 1, 0),
+    ("full_voltage", "满电电压", "V", 0.0, 120.0, 0.01, "mdi:battery-check", 230, 100, 0),
+    ("low_voltage", "亏电电压", "V", 0.0, 120.0, 0.01, "mdi:battery-outline", 231, 100, 0),
+    ("full_current", "满电电流比例", "%", 0.0, 20.0, 0.1, "mdi:current-dc", 232, 10, 0),
+    ("detect_time", "满电/亏电检测时间", "min", 0.0, 20.0, 0.1, "mdi:timer-outline", 233, 10, 0),
+    ("voltage_cal", "电压校准微调", None, -10.0, 10.0, 1.0, "mdi:tune-variant", 178, 1, 100),
+    ("current_cal", "电流校准微调", None, -25.0, 25.0, 1.0, "mdi:tune-variant", 179, 1, 100),
+    ("temperature_cal", "温度校准微调", "°C", -5.0, 5.0, 1.0, "mdi:thermometer-lines", 180, 1, 100),
+    ("discharge_capacity_ratio", "放电容量倍数", None, 0.0, 5.0, 0.01, "mdi:multiplication", 228, 100, 0),
+    ("current_ratio", "电流倍数", None, 1.0, 99.0, 1.0, "mdi:multiplication", 182, 1, 0),
+    ("device_address", "设备通讯地址", None, 1.0, 99.0, 1.0, "mdi:identifier", 196, 1, 0),
+]
+
+NUMBER_BY_KEY = {item[0]: item for item in NUMBER_DEFINITIONS}
+
+# Button definitions: (key, name, icon, enabled_by_default, entity_category)
+BUTTON_DEFINITIONS: list[tuple[str, str, str, bool, str | None]] = [
+    ("restart", "重启库仑计", "mdi:restart", True, None),
+    ("zero_current", "电流归零", "mdi:numeric-0-circle-outline", False, "config"),
+    ("clear_data", "累计数据清零", "mdi:delete-sweep-outline", False, "config"),
+    ("factory_reset", "恢复出厂设置", "mdi:factory", False, "config"),
+]
+
+# Legacy read-only sensor keys upgraded to writable entities or deprecated
+DEPRECATED_SENSOR_KEYS: tuple[str, ...] = (
+    *(item[0] for item in NUMBER_DEFINITIONS),
+    "relay_mode",
+    "rtu_mode",
+    "extra_tags",
+    "extra_attributes",
+)
 
 
 def data_to_payload(data: JunteksData) -> dict[str, Any]:
@@ -176,12 +182,13 @@ class JunteksMqttBridge:
         device_id: str,
         loop: asyncio.AbstractEventLoop,
         on_command: Callable[[str], Coroutine[Any, Any, None]],
+        on_discovery_migrated: Callable[[int], None] | None = None,
     ) -> None:
         self._cfg = cfg
         self._device_id = device_id
         self._loop = loop
         self._on_command = on_command
-        self._discovery_published = False
+        self._on_discovery_migrated = on_discovery_migrated
         self._last_model: str | None = None
         self._last_sw: float | None = None
 
@@ -189,10 +196,12 @@ class JunteksMqttBridge:
         self.availability_topic = f"{base}/availability"
         self.state_topic = f"{base}/state"
         self.switch_cmd_topic = f"{base}/switch/output/set"
+        self.switch_rtu_topic = f"{base}/switch/rtu_mode/set"
         self.switch_keep_conn_topic = f"{base}/switch/keep_connected/set"
+        self.select_relay_topic = f"{base}/select/relay_mode/set"
         self.number_interval_topic = f"{base}/number/scan_interval/set"
-        self.btn_zero_topic = f"{base}/button/zero_current/press"
-        self.btn_clear_topic = f"{base}/button/clear_data/press"
+        self.number_cmd_prefix = f"{base}/number/"
+        self.button_cmd_prefix = f"{base}/button/"
         self.ha_status_topic = f"{cfg.mqtt.discovery_prefix}/status"
 
         client_id = cfg.mqtt.client_id or f"junteks_kg_f_{device_id}"
@@ -246,10 +255,11 @@ class JunteksMqttBridge:
     ) -> None:
         _LOGGER.info("Connected to MQTT broker (reason=%s)", reason_code)
         client.subscribe(self.switch_cmd_topic, qos=1)
+        client.subscribe(self.switch_rtu_topic, qos=1)
         client.subscribe(self.switch_keep_conn_topic, qos=1)
-        client.subscribe(self.number_interval_topic, qos=1)
-        client.subscribe(self.btn_zero_topic, qos=1)
-        client.subscribe(self.btn_clear_topic, qos=1)
+        client.subscribe(self.select_relay_topic, qos=1)
+        client.subscribe(f"{self.number_cmd_prefix}+/set", qos=1)
+        client.subscribe(f"{self.button_cmd_prefix}+/press", qos=1)
         client.subscribe(self.ha_status_topic, qos=0)
         self._publish_discovery()
         client.publish(self.availability_topic, payload="online", qos=1, retain=True)
@@ -272,25 +282,33 @@ class JunteksMqttBridge:
 
         action: str | None = None
         if topic == self.switch_cmd_topic:
-            if payload.upper() == "ON":
-                action = "output_on"
-            elif payload.upper() == "OFF":
-                action = "output_off"
+            action = "output_on" if payload.upper() == "ON" else "output_off"
+        elif topic == self.switch_rtu_topic:
+            action = "rtu_on" if payload.upper() == "ON" else "rtu_off"
         elif topic == self.switch_keep_conn_topic:
-            if payload.upper() == "ON":
-                action = "set_keep_connected:1"
-            elif payload.upper() == "OFF":
-                action = "set_keep_connected:0"
+            action = "set_keep_connected:1" if payload.upper() == "ON" else "set_keep_connected:0"
+        elif topic == self.select_relay_topic:
+            if payload in ("常开", "normally_open"):
+                action = "relay_no"
+            elif payload in ("常闭", "normally_closed"):
+                action = "relay_nc"
         elif topic == self.number_interval_topic:
             try:
-                val = int(round(float(payload)))
-                action = f"set_interval:{val}"
+                action = f"set_interval:{int(round(float(payload)))}"
             except ValueError:
                 _LOGGER.warning("Invalid scan_interval payload: %r", payload)
-        elif topic == self.btn_zero_topic and payload.upper() == "PRESS":
-            action = "zero_current"
-        elif topic == self.btn_clear_topic and payload.upper() == "PRESS":
-            action = "clear_data"
+        elif topic.startswith(self.number_cmd_prefix) and topic.endswith("/set"):
+            key = topic[len(self.number_cmd_prefix) : -4]
+            if key in NUMBER_BY_KEY:
+                try:
+                    val = float(payload)
+                    action = f"set_number:{key}:{val}"
+                except ValueError:
+                    _LOGGER.warning("Invalid number payload for %s: %r", key, payload)
+        elif topic.startswith(self.button_cmd_prefix) and topic.endswith("/press"):
+            key = topic[len(self.button_cmd_prefix) : -6]
+            if payload.upper() == "PRESS":
+                action = key
 
         if action:
             asyncio.run_coroutine_threadsafe(self._on_command(action), self._loop)
@@ -315,6 +333,32 @@ class JunteksMqttBridge:
         entity_prefix = self._entity_prefix()
         device = self._device_block()
 
+        # 1. Clear deprecated / upgraded entities once when schema version upgrades
+        if self._cfg.discovery_version < DISCOVERY_SCHEMA_VERSION:
+            for old_key in DEPRECATED_SENSOR_KEYS:
+                self._client.publish(
+                    f"{prefix}/sensor/{self._device_id}/{old_key}/config",
+                    payload="",
+                    qos=1,
+                    retain=True,
+                )
+            for comp, key in (
+                ("switch", "keep_connected"),
+                ("number", "scan_interval"),
+                ("button", "restart"),
+            ):
+                self._client.publish(
+                    f"{prefix}/{comp}/{self._device_id}/{key}/config",
+                    payload="",
+                    qos=1,
+                    retain=True,
+                )
+            time.sleep(0.3)
+            self._cfg.discovery_version = DISCOVERY_SCHEMA_VERSION
+            if self._on_discovery_migrated:
+                self._on_discovery_migrated(DISCOVERY_SCHEMA_VERSION)
+
+        # 2. Read-only sensors
         for (
             key,
             name,
@@ -325,7 +369,6 @@ class JunteksMqttBridge:
             ent_cat,
             tmpl,
         ) in SENSOR_DEFINITIONS:
-            cfg_topic = f"{prefix}/sensor/{self._device_id}/{key}/config"
             entity_suffix = ENTITY_ID_SUFFIX_MAP.get(key, key)
             payload: dict[str, Any] = {
                 "name": name,
@@ -348,54 +391,126 @@ class JunteksMqttBridge:
                 payload["entity_category"] = ent_cat
             if key in DISPLAY_PRECISION_MAP:
                 payload["suggested_display_precision"] = DISPLAY_PRECISION_MAP[key]
+            self._client.publish(
+                f"{prefix}/sensor/{self._device_id}/{key}/config",
+                json.dumps(payload),
+                qos=1,
+                retain=True,
+            )
 
-            self._client.publish(cfg_topic, json.dumps(payload), qos=1, retain=True)
+        # 3. Writable device number entities
+        for (
+            key,
+            name,
+            unit,
+            min_val,
+            max_val,
+            step,
+            icon,
+            _tag,
+            _scale,
+            _offset,
+        ) in NUMBER_DEFINITIONS:
+            entity_suffix = ENTITY_ID_SUFFIX_MAP.get(key, key)
+            num_cfg: dict[str, Any] = {
+                "name": name,
+                "default_entity_id": f"number.{entity_prefix}_{entity_suffix}",
+                "unique_id": f"{self._device_id}_{key}",
+                "state_topic": self.state_topic,
+                "command_topic": f"{self.number_cmd_prefix}{key}/set",
+                "availability_topic": self.availability_topic,
+                "value_template": f"{{{{ value_json.{key} }}}}",
+                "min": min_val,
+                "max": max_val,
+                "step": step,
+                "mode": "box",
+                "entity_category": "config",
+                "device": device,
+            }
+            if unit is not None:
+                num_cfg["unit_of_measurement"] = unit
+            if icon is not None:
+                num_cfg["icon"] = icon
+            self._client.publish(
+                f"{prefix}/number/{self._device_id}/{key}/config",
+                json.dumps(num_cfg),
+                qos=1,
+                retain=True,
+            )
 
-        # Output switch
-        switch_suffix = ENTITY_ID_SUFFIX_MAP.get("output", "output")
-        switch_cfg = {
-            "name": "输出与数据记录开关",
-            "default_entity_id": f"switch.{entity_prefix}_{switch_suffix}",
-            "unique_id": f"{self._device_id}_output",
+        # 4. Relay mode select
+        relay_cfg = {
+            "name": "继电器类型",
+            "default_entity_id": f"select.{entity_prefix}_relay_mode",
+            "unique_id": f"{self._device_id}_relay_mode",
             "state_topic": self.state_topic,
-            "command_topic": self.switch_cmd_topic,
+            "command_topic": self.select_relay_topic,
             "availability_topic": self.availability_topic,
-            "value_template": "{{ 'ON' if value_json.output_state == 'ON' else 'OFF' }}",
-            "payload_on": "ON",
-            "payload_off": "OFF",
-            "icon": "mdi:power",
-            "device": device,
-        }
-        self._client.publish(
-            f"{prefix}/switch/{self._device_id}/output/config",
-            json.dumps(switch_cfg),
-            qos=1,
-            retain=True,
-        )
-
-        # Keep-connected config switch
-        keep_conn_cfg = {
-            "name": "保持蓝牙长连接",
-            "default_entity_id": f"switch.{entity_prefix}_keep_connected",
-            "unique_id": f"{self._device_id}_keep_connected",
-            "state_topic": self.state_topic,
-            "command_topic": self.switch_keep_conn_topic,
-            "availability_topic": self.availability_topic,
-            "value_template": "{{ 'ON' if value_json.keep_connected else 'OFF' }}",
-            "payload_on": "ON",
-            "payload_off": "OFF",
+            "value_template": "{{ {'normally_open': '常开', 'normally_closed': '常闭'}.get(value_json.relay_mode, value_json.relay_mode) }}",
+            "options": ["常开", "常闭"],
             "entity_category": "config",
-            "icon": "mdi:bluetooth-connect",
+            "icon": "mdi:electric-switch-closed",
             "device": device,
         }
         self._client.publish(
-            f"{prefix}/switch/{self._device_id}/keep_connected/config",
-            json.dumps(keep_conn_cfg),
+            f"{prefix}/select/{self._device_id}/relay_mode/config",
+            json.dumps(relay_cfg),
             qos=1,
             retain=True,
         )
 
-        # Scan interval config number
+        # 5. Switches (output, rtu_mode, keep_connected)
+        switch_specs = [
+            (
+                "output",
+                "输出与数据记录开关",
+                self.switch_cmd_topic,
+                "{{ 'ON' if value_json.output_state == 'ON' else 'OFF' }}",
+                "mdi:power",
+                None,
+            ),
+            (
+                "rtu_mode",
+                "RTU 通讯模式",
+                self.switch_rtu_topic,
+                "{{ 'ON' if value_json.rtu_mode == 'ON' else 'OFF' }}",
+                "mdi:serial-port",
+                "config",
+            ),
+            (
+                "keep_connected",
+                "保持蓝牙长连接",
+                self.switch_keep_conn_topic,
+                "{{ 'ON' if value_json.keep_connected else 'OFF' }}",
+                "mdi:bluetooth-connect",
+                None,
+            ),
+        ]
+        for key, name, cmd_topic, tmpl, icon, ent_cat in switch_specs:
+            suffix = ENTITY_ID_SUFFIX_MAP.get(key, key)
+            sw_cfg: dict[str, Any] = {
+                "name": name,
+                "default_entity_id": f"switch.{entity_prefix}_{suffix}",
+                "unique_id": f"{self._device_id}_{key}",
+                "state_topic": self.state_topic,
+                "command_topic": cmd_topic,
+                "availability_topic": self.availability_topic,
+                "value_template": tmpl,
+                "payload_on": "ON",
+                "payload_off": "OFF",
+                "icon": icon,
+                "device": device,
+            }
+            if ent_cat is not None:
+                sw_cfg["entity_category"] = ent_cat
+            self._client.publish(
+                f"{prefix}/switch/{self._device_id}/{key}/config",
+                json.dumps(sw_cfg),
+                qos=1,
+                retain=True,
+            )
+
+        # 6. Bridge scan_interval number
         interval_cfg = {
             "name": "刷新周期",
             "default_entity_id": f"number.{entity_prefix}_scan_interval",
@@ -409,7 +524,6 @@ class JunteksMqttBridge:
             "step": 1,
             "mode": "box",
             "unit_of_measurement": "s",
-            "entity_category": "config",
             "icon": "mdi:timer-cog-outline",
             "device": device,
         }
@@ -420,23 +534,22 @@ class JunteksMqttBridge:
             retain=True,
         )
 
-        # Buttons
-        for key, name, cmd_topic, icon in (
-            ("zero_current", "电流归零", self.btn_zero_topic, "mdi:numeric-0-circle-outline"),
-            ("clear_data", "累计数据清零", self.btn_clear_topic, "mdi:delete-sweep-outline"),
-        ):
+        # 7. Buttons (dangerous actions disabled by default in HA)
+        for key, name, icon, enabled_by_default, ent_cat in BUTTON_DEFINITIONS:
             btn_suffix = ENTITY_ID_SUFFIX_MAP.get(key, key)
-            btn_cfg = {
+            btn_cfg: dict[str, Any] = {
                 "name": name,
                 "default_entity_id": f"button.{entity_prefix}_{btn_suffix}",
                 "unique_id": f"{self._device_id}_{key}",
-                "command_topic": cmd_topic,
+                "command_topic": f"{self.button_cmd_prefix}{key}/press",
                 "availability_topic": self.availability_topic,
                 "payload_press": "PRESS",
-                "entity_category": "config",
                 "icon": icon,
+                "enabled_by_default": enabled_by_default,
                 "device": device,
             }
+            if ent_cat is not None:
+                btn_cfg["entity_category"] = ent_cat
             self._client.publish(
                 f"{prefix}/button/{self._device_id}/{key}/config",
                 json.dumps(btn_cfg),
@@ -444,7 +557,6 @@ class JunteksMqttBridge:
                 retain=True,
             )
 
-        self._discovery_published = True
         _LOGGER.info("Published Home Assistant MQTT Discovery payloads")
 
     def publish_availability(self, online: bool) -> None:

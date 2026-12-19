@@ -298,9 +298,9 @@ class JunteksProtocolParser:
                 d.serial_number = val
         elif tag == 226:  # 0xE2: Firmware version
             d.firmware_version = val / 100.0
-        elif tag == 227:  # 0xE3: Low-temperature protection
+        elif tag == 227:  # 0xE3: Low-temperature protection (79 = -21 = disabled)
             ltp = val - 100
-            d.ltp_c = None if ltp < -20 else ltp
+            d.ltp_c = None if ltp < -21 else ltp
         elif tag == 228:  # 0xE4: Discharge capacity ratio (X0.00)
             d.discharge_capacity_ratio = val / 100.0
         elif tag == 229:  # 0xE5: Modbus-RTU switch

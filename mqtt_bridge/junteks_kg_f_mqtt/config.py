@@ -49,12 +49,16 @@ class DeviceConfig:
     id: str = ""
 
 
+DISCOVERY_SCHEMA_VERSION = 2
+
+
 @dataclass
 class BridgeConfig:
     bluetooth: BluetoothConfig = field(default_factory=BluetoothConfig)
     mqtt: MqttConfig = field(default_factory=MqttConfig)
     device: DeviceConfig = field(default_factory=DeviceConfig)
     log_level: str = "INFO"
+    discovery_version: int = 0
 
 
 def load_config(path: str | Path) -> BridgeConfig:
@@ -104,6 +108,8 @@ def load_config(path: str | Path) -> BridgeConfig:
                 cfg.bluetooth.scan_interval = int(rt["scan_interval"])
             if "keep_connected" in rt:
                 cfg.bluetooth.keep_connected = bool(rt["keep_connected"])
+            if "discovery_version" in rt:
+                cfg.discovery_version = int(rt["discovery_version"])
         except Exception:
             pass
 
@@ -114,18 +120,31 @@ def _runtime_options_path(config_path: str | Path) -> Path:
     return Path(config_path).resolve().parent / ".runtime_options.json"
 
 
+def _update_runtime_json(config_path: str | Path, updates: dict[str, Any]) -> None:
+    runtime_file = _runtime_options_path(config_path)
+    data: dict[str, Any] = {}
+    if runtime_file.exists():
+        try:
+            data = json.loads(runtime_file.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    data.update(updates)
+    runtime_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
 def save_runtime_options(
     config_path: str | Path, scan_interval: int, keep_connected: bool
 ) -> None:
     """Persist runtime-adjusted options next to config.yaml without altering it."""
-    runtime_file = _runtime_options_path(config_path)
-    runtime_file.write_text(
-        json.dumps(
-            {
-                "scan_interval": scan_interval,
-                "keep_connected": keep_connected,
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
+    _update_runtime_json(
+        config_path,
+        {
+            "scan_interval": scan_interval,
+            "keep_connected": keep_connected,
+        },
     )
+
+
+def save_discovery_version(config_path: str | Path, version: int) -> None:
+    """Persist completed MQTT Discovery schema migration version."""
+    _update_runtime_json(config_path, {"discovery_version": version})

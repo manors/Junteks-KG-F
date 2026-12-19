@@ -9,9 +9,14 @@ import signal
 import sys
 
 from .ble_client import JunteksBleBridgeClient
-from .config import BridgeConfig, load_config, save_runtime_options
+from .config import (
+    BridgeConfig,
+    load_config,
+    save_discovery_version,
+    save_runtime_options,
+)
 from .const import MIN_SHORT_CONN_INTERVAL
-from .mqtt_client import JunteksMqttBridge
+from .mqtt_client import NUMBER_BY_KEY, JunteksMqttBridge
 from .protocol import JunteksData, build_binary_command
 
 _LOGGER = logging.getLogger(__name__)
@@ -21,6 +26,12 @@ COMMANDS = {
     "output_off": (build_binary_command(99, 208), b":W10=1,0,0,\r\n"),
     "zero_current": (build_binary_command(99, 164), b":W61=1,2,1,\r\n"),
     "clear_data": (build_binary_command(0, 163), b":W62=1,2,1,\r\n"),
+    "factory_reset": (build_binary_command(0, 165), b":W35=1,2,1,\r\n"),
+    "restart": (build_binary_command(0, 166), b""),
+    "relay_no": (build_binary_command(0, 183), b":W34=1,0,0,\r\n"),
+    "relay_nc": (build_binary_command(1, 183), b":W34=1,2,1,\r\n"),
+    "rtu_off": (build_binary_command(0, 229), b""),
+    "rtu_on": (build_binary_command(1, 229), b""),
 }
 
 
@@ -104,6 +115,22 @@ async def run_bridge(cfg: BridgeConfig, config_path: str) -> None:
             wakeup_event.set()
             return
 
+        if action.startswith("set_number:"):
+            _, key, val_str = action.split(":", 2)
+            spec = NUMBER_BY_KEY.get(key)
+            if not spec:
+                return
+            _, _, _, min_v, max_v, _, _, tag, scale, offset = spec
+            clamped = max(min_v, min(max_v, float(val_str)))
+            raw_val = max(0, int(round((clamped + offset) * scale)))
+            bin_cmd = build_binary_command(raw_val, tag)
+            _LOGGER.info("Setting %s = %s (raw=%d, tag=0x%02X)", key, clamped, raw_val, tag)
+            try:
+                await ble_client.send_command(bin_cmd, b"")
+            except Exception as err:
+                _LOGGER.error("Failed to set %s: %s", key, err)
+            return
+
         cmds = COMMANDS.get(action)
         if not cmds:
             return
@@ -118,6 +145,7 @@ async def run_bridge(cfg: BridgeConfig, config_path: str) -> None:
         device_id=device_id,
         loop=loop,
         on_command=handle_command,
+        on_discovery_migrated=lambda ver: save_discovery_version(config_path, ver),
     )
     mqtt_bridge.start()
 
