@@ -194,6 +194,7 @@ class JunteksMqttBridge:
 
         base = f"{cfg.mqtt.topic_prefix}/{device_id}"
         self.availability_topic = f"{base}/availability"
+        self.bridge_availability_topic = f"{base}/bridge_availability"
         self.state_topic = f"{base}/state"
         self.switch_cmd_topic = f"{base}/switch/output/set"
         self.switch_rtu_topic = f"{base}/switch/rtu_mode/set"
@@ -216,7 +217,7 @@ class JunteksMqttBridge:
             self._client.username_pw_set(cfg.mqtt.username, cfg.mqtt.password)
 
         self._client.will_set(
-            self.availability_topic, payload="offline", qos=1, retain=True
+            self.bridge_availability_topic, payload="offline", qos=1, retain=True
         )
         self._client.on_connect = self._on_connect
         self._client.on_message = self._on_message
@@ -237,6 +238,9 @@ class JunteksMqttBridge:
     def stop(self) -> None:
         """Publish offline availability and stop MQTT loop."""
         try:
+            self._client.publish(
+                self.bridge_availability_topic, payload="offline", qos=1, retain=True
+            )
             self._client.publish(
                 self.availability_topic, payload="offline", qos=1, retain=True
             )
@@ -262,6 +266,9 @@ class JunteksMqttBridge:
         client.subscribe(f"{self.button_cmd_prefix}+/press", qos=1)
         client.subscribe(self.ha_status_topic, qos=0)
         self._publish_discovery()
+        client.publish(
+            self.bridge_availability_topic, payload="online", qos=1, retain=True
+        )
         client.publish(self.availability_topic, payload="online", qos=1, retain=True)
 
     def _on_message(
@@ -275,6 +282,9 @@ class JunteksMqttBridge:
             if payload.lower() == "online":
                 _LOGGER.info("Home Assistant came online, republishing discovery")
                 self._publish_discovery()
+                self._client.publish(
+                    self.bridge_availability_topic, payload="online", qos=1, retain=True
+                )
                 self._client.publish(
                     self.availability_topic, payload="online", qos=1, retain=True
                 )
@@ -328,6 +338,16 @@ class JunteksMqttBridge:
         slug = re.sub(r"[^a-z0-9]+", "_", self._cfg.device.name.lower()).strip("_")
         return slug or f"junteks_kg_f_{self._device_id}"
 
+    def _device_availability(self) -> dict[str, Any]:
+        """Hardware entities require both bridge and BLE to be online."""
+        return {
+            "availability": [
+                {"topic": self.bridge_availability_topic},
+                {"topic": self.availability_topic},
+            ],
+            "availability_mode": "all",
+        }
+
     def _publish_discovery(self) -> None:
         prefix = self._cfg.mqtt.discovery_prefix
         entity_prefix = self._entity_prefix()
@@ -375,9 +395,9 @@ class JunteksMqttBridge:
                 "default_entity_id": f"sensor.{entity_prefix}_{entity_suffix}",
                 "unique_id": f"{self._device_id}_{key}",
                 "state_topic": self.state_topic,
-                "availability_topic": self.availability_topic,
                 "value_template": tmpl or f"{{{{ value_json.{key} }}}}",
                 "device": device,
+                **self._device_availability(),
             }
             if unit is not None:
                 payload["unit_of_measurement"] = unit
@@ -418,7 +438,6 @@ class JunteksMqttBridge:
                 "unique_id": f"{self._device_id}_{key}",
                 "state_topic": self.state_topic,
                 "command_topic": f"{self.number_cmd_prefix}{key}/set",
-                "availability_topic": self.availability_topic,
                 "value_template": f"{{{{ value_json.{key} }}}}",
                 "min": min_val,
                 "max": max_val,
@@ -426,6 +445,7 @@ class JunteksMqttBridge:
                 "mode": "box",
                 "entity_category": "config",
                 "device": device,
+                **self._device_availability(),
             }
             if unit is not None:
                 num_cfg["unit_of_measurement"] = unit
@@ -445,12 +465,12 @@ class JunteksMqttBridge:
             "unique_id": f"{self._device_id}_relay_mode",
             "state_topic": self.state_topic,
             "command_topic": self.select_relay_topic,
-            "availability_topic": self.availability_topic,
             "value_template": "{{ {'normally_open': '常开', 'normally_closed': '常闭'}.get(value_json.relay_mode, value_json.relay_mode) }}",
             "options": ["常开", "常闭"],
             "entity_category": "config",
             "icon": "mdi:electric-switch-closed",
             "device": device,
+            **self._device_availability(),
         }
         self._client.publish(
             f"{prefix}/select/{self._device_id}/relay_mode/config",
@@ -488,18 +508,23 @@ class JunteksMqttBridge:
         ]
         for key, name, cmd_topic, tmpl, icon, ent_cat in switch_specs:
             suffix = ENTITY_ID_SUFFIX_MAP.get(key, key)
+            avail_cfg = (
+                {"availability_topic": self.bridge_availability_topic}
+                if key == "keep_connected"
+                else self._device_availability()
+            )
             sw_cfg: dict[str, Any] = {
                 "name": name,
                 "default_entity_id": f"switch.{entity_prefix}_{suffix}",
                 "unique_id": f"{self._device_id}_{key}",
                 "state_topic": self.state_topic,
                 "command_topic": cmd_topic,
-                "availability_topic": self.availability_topic,
                 "value_template": tmpl,
                 "payload_on": "ON",
                 "payload_off": "OFF",
                 "icon": icon,
                 "device": device,
+                **avail_cfg,
             }
             if ent_cat is not None:
                 sw_cfg["entity_category"] = ent_cat
@@ -517,7 +542,7 @@ class JunteksMqttBridge:
             "unique_id": f"{self._device_id}_scan_interval",
             "state_topic": self.state_topic,
             "command_topic": self.number_interval_topic,
-            "availability_topic": self.availability_topic,
+            "availability_topic": self.bridge_availability_topic,
             "value_template": "{{ value_json.scan_interval }}",
             "min": 1,
             "max": 3600,
@@ -542,11 +567,11 @@ class JunteksMqttBridge:
                 "default_entity_id": f"button.{entity_prefix}_{btn_suffix}",
                 "unique_id": f"{self._device_id}_{key}",
                 "command_topic": f"{self.button_cmd_prefix}{key}/press",
-                "availability_topic": self.availability_topic,
                 "payload_press": "PRESS",
                 "icon": icon,
                 "enabled_by_default": enabled_by_default,
                 "device": device,
+                **self._device_availability(),
             }
             if ent_cat is not None:
                 btn_cfg["entity_category"] = ent_cat

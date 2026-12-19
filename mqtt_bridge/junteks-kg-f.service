@@ -7,6 +7,7 @@ Wants=network-online.target bluetooth.target
 Type=simple
 User=root
 WorkingDirectory=/opt/Junteks-KG-F/mqtt_bridge
+ExecStartPre=-/bin/sh -c 'if [ -d /sys/kernel/debug/bluetooth/hci0 ]; then echo 300 > /sys/kernel/debug/bluetooth/hci0/supervision_timeout; echo 6 > /sys/kernel/debug/bluetooth/hci0/conn_min_interval; echo 16 > /sys/kernel/debug/bluetooth/hci0/conn_max_interval; fi'
 ExecStart=/usr/bin/python3 -m junteks_kg_f_mqtt -c /opt/Junteks-KG-F/mqtt_bridge/config.yaml
 Restart=always
 RestartSec=10
