@@ -6,8 +6,10 @@ import asyncio
 from collections.abc import Callable
 import logging
 import os
+import random
 import shutil
 import time
+from typing import Any
 
 from bleak import BleakClient, BleakError, BleakScanner
 
@@ -23,6 +25,18 @@ from .const import (
 from .protocol import JunteksData, JunteksProtocolParser
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def is_ble_busy_error(err: BaseException) -> bool:
+    """Return True if BlueZ indicates another connect/scan operation is in progress."""
+    msg = str(err).lower()
+    return "inprogress" in msg or "in progress" in msg or "already in progress" in msg
+
+
+def is_device_not_found_error(err: BaseException) -> bool:
+    """Return True if BlueZ has no cached D-Bus object for the target device."""
+    msg = str(err).lower()
+    return "not found" in msg
 
 
 class JunteksBleBridgeClient:
@@ -95,8 +109,46 @@ class JunteksBleBridgeClient:
         if self._cfg.adapter:
             client_kwargs["adapter"] = self._cfg.adapter
 
-        client = BleakClient(address, **client_kwargs)
-        await client.connect()
+        target: Any = address
+        client: BleakClient | None = None
+        for attempt in range(3):
+            client = BleakClient(target, **client_kwargs)
+            try:
+                await client.connect()
+                break
+            except Exception as err:
+                if attempt >= 2:
+                    raise
+                if is_ble_busy_error(err):
+                    delay = 3.0 + random.uniform(0.0, 2.0)
+                    _LOGGER.debug(
+                        "BlueZ busy connecting to %s (attempt %d/3), backing off %.1fs: %s",
+                        address,
+                        attempt + 1,
+                        delay,
+                        err,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                if is_device_not_found_error(err):
+                    _LOGGER.debug(
+                        "Device %s not in BlueZ cache (attempt %d/3), scanning to refresh...",
+                        address,
+                        attempt + 1,
+                    )
+                    scan_kwargs: dict = {"timeout": 5.0}
+                    if self._cfg.adapter:
+                        scan_kwargs["adapter"] = self._cfg.adapter
+                    found = await BleakScanner.find_device_by_address(
+                        address, **scan_kwargs
+                    )
+                    if found is not None:
+                        target = found
+                    await asyncio.sleep(0.5)
+                    continue
+                raise
+
+        assert client is not None
 
         try:
             await client.start_notify(CHAR_NOTIFY_UUID, self._on_notify)
@@ -267,8 +319,46 @@ class JunteksBleBridgeClient:
                 stderr.decode("utf-8", errors="replace").strip(),
             )
 
-    async def try_reset_usb_adapter(self, cooldown_s: float = 60.0) -> bool:
-        """Restart bluetoothd service to recover deadlocked BlueZ state."""
+    async def _is_bluez_healthy(self) -> bool:
+        """Probe BlueZ adapter and D-Bus scanner to verify whether bluetoothd is actually deadlocked."""
+        if shutil.which("bluetoothctl") is not None:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    "bluetoothctl",
+                    "show",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+                text = stdout.decode("utf-8", errors="replace")
+                if proc.returncode != 0 or "Powered: yes" not in text:
+                    _LOGGER.debug("BlueZ health check failed: adapter not powered/ready")
+                    return False
+            except Exception as err:
+                _LOGGER.debug("BlueZ health check (bluetoothctl show) failed: %s", err)
+                return False
+
+        scan_kwargs: dict = {"timeout": 3.0}
+        if self._cfg.adapter:
+            scan_kwargs["adapter"] = self._cfg.adapter
+
+        for attempt in range(2):
+            try:
+                await asyncio.wait_for(
+                    BleakScanner.discover(**scan_kwargs), timeout=6.0
+                )
+                return True
+            except Exception as err:
+                if is_ble_busy_error(err) and attempt == 0:
+                    await asyncio.sleep(2.0)
+                    continue
+                _LOGGER.debug("BlueZ health check (scanner) failed: %s", err)
+                return False
+
+        return False
+
+    async def try_reset_usb_adapter(self, cooldown_s: float = 300.0) -> bool:
+        """Restart bluetoothd service only after verifying BlueZ is genuinely unresponsive."""
         if not self._cfg.auto_reset_usb:
             return False
 
@@ -281,8 +371,14 @@ class JunteksBleBridgeClient:
             _LOGGER.warning("Not running as root; cannot restart bluetooth service")
             return False
 
+        if await self._is_bluez_healthy():
+            _LOGGER.info(
+                "Skipping Bluetooth service restart: BlueZ health check passed (device likely busy/unreachable)"
+            )
+            return False
+
         self._last_usb_reset_time = now
-        _LOGGER.warning("Restarting bluetooth service to recover BlueZ state...")
+        _LOGGER.warning("BlueZ health check failed; restarting bluetooth service to recover...")
         try:
             await self._run_cmd("systemctl", "restart", "bluetooth")
             await asyncio.sleep(2.0)

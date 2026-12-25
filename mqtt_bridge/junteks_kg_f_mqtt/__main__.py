@@ -5,10 +5,15 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import random
 import signal
 import sys
 
-from .ble_client import JunteksBleBridgeClient
+from .ble_client import (
+    JunteksBleBridgeClient,
+    is_ble_busy_error,
+    is_device_not_found_error,
+)
 from .config import (
     BridgeConfig,
     load_config,
@@ -150,6 +155,7 @@ async def run_bridge(cfg: BridgeConfig, config_path: str) -> None:
     mqtt_bridge.start()
 
     consecutive_failures = 0
+    hard_failures = 0
     _LOGGER.info(
         "Bridge started (address=%s, interval=%ss, keep_connected=%s)",
         ble_client.resolved_address,
@@ -159,25 +165,40 @@ async def run_bridge(cfg: BridgeConfig, config_path: str) -> None:
 
     try:
         while not stop_event.is_set():
+            last_err_busy = False
             try:
                 await ble_client.poll_once()
                 if consecutive_failures >= 3:
                     mqtt_bridge.publish_availability(True)
                 consecutive_failures = 0
+                hard_failures = 0
             except Exception as err:
                 consecutive_failures += 1
+                last_err_busy = is_ble_busy_error(err) or is_device_not_found_error(err)
+                if not last_err_busy:
+                    hard_failures += 1
                 _LOGGER.warning(
-                    "BLE poll failed (%d): %s", consecutive_failures, err
+                    "BLE poll failed (%d, hard=%d): %s",
+                    consecutive_failures,
+                    hard_failures,
+                    err,
                 )
                 if consecutive_failures >= 3:
                     mqtt_bridge.publish_availability(False)
-                if consecutive_failures >= 5:
-                    await ble_client.try_reset_usb_adapter()
+                if hard_failures >= 5:
+                    if await ble_client.try_reset_usb_adapter():
+                        hard_failures = 0
 
             wakeup_event.clear()
             interval = cfg.bluetooth.effective_interval
-            if consecutive_failures > 0:
-                interval = max(interval, min(60, 10 * consecutive_failures))
+            if last_err_busy:
+                # De-synchronize from concurrent BLE processes (e.g. bt-proxy)
+                interval = 12.0 + random.uniform(2.0, 8.0)
+            elif consecutive_failures > 0:
+                interval = max(
+                    interval,
+                    min(60, 10 * consecutive_failures) + random.uniform(1.0, 5.0),
+                )
             stop_task = asyncio.create_task(stop_event.wait())
             wake_task = asyncio.create_task(wakeup_event.wait())
             done, pending = await asyncio.wait(
