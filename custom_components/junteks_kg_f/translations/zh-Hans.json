@@ -37,7 +37,6 @@
       "power": { "name": "功率" },
       "soc": { "name": "剩余电量" },
       "remaining_capacity": { "name": "剩余容量" },
-      "preset_capacity": { "name": "预设容量" },
       "cumulative_capacity": { "name": "累计容量" },
       "energy": { "name": "累计电能" },
       "temperature": { "name": "外部温度" },
@@ -54,7 +53,10 @@
         }
       },
       "protocol_mode": { "name": "通讯协议模式" },
-      "device_address": { "name": "设备通讯地址" },
+      "baud_rate": { "name": "串口波特率" }
+    },
+    "number": {
+      "preset_capacity": { "name": "预设容量" },
       "ovp": { "name": "过压保护 (OVP)" },
       "lvp": { "name": "欠压保护 (LVP)" },
       "ocp": { "name": "放电过流保护 (OCP)" },
@@ -64,24 +66,35 @@
       "ltp": { "name": "低温保护 (LTP)" },
       "protect_revert_time": { "name": "保护恢复时间" },
       "delay_time": { "name": "保护延迟时间" },
+      "full_voltage": { "name": "满电电压" },
+      "low_voltage": { "name": "亏电电压" },
+      "full_current": { "name": "满电电流比例" },
+      "detect_time": { "name": "满电/亏电检测时间" },
+      "voltage_cal": { "name": "电压校准微调" },
+      "current_cal": { "name": "电流校准微调" },
+      "temperature_cal": { "name": "温度校准微调" },
+      "discharge_capacity_ratio": { "name": "放电容量倍数" },
+      "current_ratio": { "name": "电流倍数" },
+      "device_address": { "name": "设备通讯地址" }
+    },
+    "select": {
       "relay_mode": {
         "name": "继电器类型",
         "state": {
           "normally_open": "常开",
           "normally_closed": "常闭"
         }
-      },
-      "full_voltage": { "name": "满电电压" },
-      "low_voltage": { "name": "亏电电压" },
-      "full_current": { "name": "满电电流比例" },
-      "detect_time": { "name": "满电/亏电检测时间" }
+      }
     },
     "switch": {
-      "output": { "name": "输出与数据记录开关" }
+      "output": { "name": "输出与数据记录开关" },
+      "rtu_mode": { "name": "RTU 协议模式" }
     },
     "button": {
+      "restart": { "name": "重启库仑计" },
       "zero_current": { "name": "电流归零" },
-      "clear_data": { "name": "累计数据清零" }
+      "clear_data": { "name": "累计数据清零" },
+      "factory_reset": { "name": "恢复出厂设置" }
     }
   }
 }

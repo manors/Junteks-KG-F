@@ -16,6 +16,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -36,12 +37,48 @@ from .protocol import JunteksData, JunteksProtocolParser
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SWITCH, Platform.BUTTON]
+PLATFORMS: list[Platform] = [
+    Platform.SENSOR,
+    Platform.NUMBER,
+    Platform.SELECT,
+    Platform.SWITCH,
+    Platform.BUTTON,
+]
+
+_UPGRADED_SENSOR_KEYS: tuple[str, ...] = (
+    "preset_capacity",
+    "device_address",
+    "ovp",
+    "lvp",
+    "ocp",
+    "ncp",
+    "opp",
+    "otp",
+    "ltp",
+    "protect_revert_time",
+    "delay_time",
+    "relay_mode",
+    "full_voltage",
+    "low_voltage",
+    "full_current",
+    "detect_time",
+)
+
+
+def _cleanup_legacy_sensors(hass: HomeAssistant, entry: ConfigEntry, address: str) -> None:
+    """Remove legacy read-only sensor entities that were upgraded to number/select."""
+    ent_reg = er.async_get(hass)
+    legacy_uids = {f"{address}_{key}" for key in _UPGRADED_SENSOR_KEYS}
+    for ent_entry in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        if ent_entry.domain == "sensor" and ent_entry.unique_id in legacy_uids:
+            _LOGGER.info("Removing upgraded legacy sensor entity: %s", ent_entry.entity_id)
+            ent_reg.async_remove(ent_entry.entity_id)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Junteks KG-F from a config entry."""
     address: str = entry.data[CONF_ADDRESS]
+    _cleanup_legacy_sensors(hass, entry, address)
     scan_interval: int = entry.options.get(
         CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
     )
@@ -317,13 +354,15 @@ class JunteksCoordinator(DataUpdateCoordinator[JunteksData]):
         except asyncio.TimeoutError:
             _LOGGER.debug("Timed out waiting for post-command state refresh")
 
-    async def async_send_command(self, binary_cmd: bytes, ascii_cmd: bytes) -> None:
+    async def async_send_command(self, binary_cmd: bytes, ascii_cmd: bytes = b"") -> None:
         """Send a control command to the device and release connection if short-conn mode."""
-        cmd = (
-            ascii_cmd
-            if self.parser.data.protocol_mode == "ascii"
-            else binary_cmd
-        )
+        if self.parser.data.protocol_mode == "ascii":
+            if not ascii_cmd:
+                _LOGGER.warning("Command is not supported in ASCII protocol mode")
+                return
+            cmd = ascii_cmd
+        else:
+            cmd = binary_cmd
         _LOGGER.debug("BLE TX (%d bytes): %s", len(cmd), cmd.hex(" ").upper())
 
         async with self._connect_lock:

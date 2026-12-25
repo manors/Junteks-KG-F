@@ -37,7 +37,6 @@
       "power": { "name": "Power" },
       "soc": { "name": "Battery Level" },
       "remaining_capacity": { "name": "Remaining Capacity" },
-      "preset_capacity": { "name": "Preset Capacity" },
       "cumulative_capacity": { "name": "Cumulative Capacity" },
       "energy": { "name": "Energy" },
       "temperature": { "name": "Temperature" },
@@ -54,7 +53,10 @@
         }
       },
       "protocol_mode": { "name": "Protocol Mode" },
-      "device_address": { "name": "Device Address" },
+      "baud_rate": { "name": "Baud Rate" }
+    },
+    "number": {
+      "preset_capacity": { "name": "Preset Capacity" },
       "ovp": { "name": "Over Voltage Protection (OVP)" },
       "lvp": { "name": "Low Voltage Protection (LVP)" },
       "ocp": { "name": "Discharge Over Current Protection (OCP)" },
@@ -64,24 +66,35 @@
       "ltp": { "name": "Low Temperature Protection (LTP)" },
       "protect_revert_time": { "name": "Protection Revert Time" },
       "delay_time": { "name": "Protection Delay Time" },
+      "full_voltage": { "name": "Full Charge Voltage" },
+      "low_voltage": { "name": "Empty Battery Voltage" },
+      "full_current": { "name": "Full Charge Current Ratio" },
+      "detect_time": { "name": "Full/Empty Detect Time" },
+      "voltage_cal": { "name": "Voltage Calibration" },
+      "current_cal": { "name": "Current Calibration" },
+      "temperature_cal": { "name": "Temperature Calibration" },
+      "discharge_capacity_ratio": { "name": "Discharge Capacity Ratio" },
+      "current_ratio": { "name": "Current Ratio" },
+      "device_address": { "name": "Device Address" }
+    },
+    "select": {
       "relay_mode": {
         "name": "Relay Mode",
         "state": {
           "normally_open": "Normally Open",
           "normally_closed": "Normally Closed"
         }
-      },
-      "full_voltage": { "name": "Full Charge Voltage" },
-      "low_voltage": { "name": "Empty Battery Voltage" },
-      "full_current": { "name": "Full Charge Current Ratio" },
-      "detect_time": { "name": "Full/Empty Detect Time" }
+      }
     },
     "switch": {
-      "output": { "name": "Output & Data Recording" }
+      "output": { "name": "Output & Data Recording" },
+      "rtu_mode": { "name": "RTU Protocol Mode" }
     },
     "button": {
+      "restart": { "name": "Restart Meter" },
       "zero_current": { "name": "Zero Current" },
-      "clear_data": { "name": "Clear Accumulated Data" }
+      "clear_data": { "name": "Clear Accumulated Data" },
+      "factory_reset": { "name": "Factory Reset" }
     }
   }
 }

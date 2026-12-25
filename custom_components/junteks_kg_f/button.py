@@ -27,9 +27,17 @@ class JunteksButtonEntityDescription(ButtonEntityDescription):
 
 BUTTON_DESCRIPTIONS: tuple[JunteksButtonEntityDescription, ...] = (
     JunteksButtonEntityDescription(
+        key="restart",
+        translation_key="restart",
+        icon="mdi:restart",
+        binary_cmd=build_binary_command(0, 166),
+        ascii_cmd=b"",
+    ),
+    JunteksButtonEntityDescription(
         key="zero_current",
         translation_key="zero_current",
         entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
         icon="mdi:numeric-0-circle-outline",
         binary_cmd=build_binary_command(99, 164),
         ascii_cmd=b":W61=1,2,1,\r\n",
@@ -38,9 +46,19 @@ BUTTON_DESCRIPTIONS: tuple[JunteksButtonEntityDescription, ...] = (
         key="clear_data",
         translation_key="clear_data",
         entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
         icon="mdi:delete-sweep-outline",
         binary_cmd=build_binary_command(0, 163),
         ascii_cmd=b":W62=1,2,1,\r\n",
+    ),
+    JunteksButtonEntityDescription(
+        key="factory_reset",
+        translation_key="factory_reset",
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+        icon="mdi:factory",
+        binary_cmd=build_binary_command(0, 165),
+        ascii_cmd=b":W35=1,2,1,\r\n",
     ),
 )
 
