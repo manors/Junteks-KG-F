@@ -37,6 +37,11 @@ ENTITY_ID_SUFFIX_MAP: dict[str, str] = {
     "detect_time": "full_empty_detect_time",
     "output": "output_data_recording",
     "clear_data": "clear_accumulated_data",
+    "voltage_cal": "voltage_calibration",
+    "current_cal": "current_calibration",
+    "temperature_cal": "temperature_calibration",
+    "rtu_mode": "rtu_protocol_mode",
+    "restart": "restart_meter",
 }
 
 # Match suggested_display_precision from custom_components/junteks_kg_f/sensor.py
