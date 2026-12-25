@@ -271,7 +271,7 @@ class JunteksCoordinator(DataUpdateCoordinator[JunteksData]):
 
     async def _safe_disconnect(self, client: BleakClient | None) -> None:
         """Disconnect safely and ensure BLE slot is released."""
-        if not client:
+        if not client or not client.is_connected:
             return
         try:
             _LOGGER.debug(
@@ -279,7 +279,15 @@ class JunteksCoordinator(DataUpdateCoordinator[JunteksData]):
                 self.address,
                 client.is_connected,
             )
-            await asyncio.wait_for(client.disconnect(), timeout=5.0)
+            try:
+                await asyncio.wait_for(
+                    client.stop_notify(CHAR_NOTIFY_UUID), timeout=2.0
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            await asyncio.wait_for(client.disconnect(), timeout=10.0)
             _LOGGER.debug(
                 "BLE connection released for %s (is_connected=%s)",
                 self.address,
